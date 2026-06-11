@@ -97,3 +97,7 @@ npm run typecheck
 ```
 
 Connector tests run against an in-memory stub. The flow tests use Postgres when it's up and skip otherwise.
+
+## License
+
+MIT
