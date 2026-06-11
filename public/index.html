@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tenet — Access Review</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #161a22;
+    --border: #262c38;
+    --text: #d7dce4;
+    --muted: #8a93a3;
+    --accent: #4f8cff;
+    --ok: #3fb96d;
+    --warn: #e0a93e;
+    --bad: #e05c5c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px;
+    background: var(--bg); color: var(--text);
+    font: 14px/1.5 ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); margin-bottom: 24px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px; margin-bottom: 16px;
+  }
+  .card h2 { font-size: 15px; margin: 0 0 12px; }
+  input, select, button {
+    background: #0c0e12; color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px 10px; font: inherit;
+  }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  button { cursor: pointer; background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.ghost { background: transparent; color: var(--accent); }
+  button.danger { background: var(--bad); border-color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .row input { flex: 1; min-width: 180px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .pill {
+    display: inline-block; padding: 1px 8px; border-radius: 99px;
+    font-size: 12px; border: 1px solid var(--border);
+  }
+  .pill.mock { color: var(--warn); border-color: var(--warn); }
+  .pill.real { color: var(--ok); border-color: var(--ok); }
+  .pill.planned { color: var(--warn); border-color: var(--warn); }
+  .pill.approved { color: var(--accent); border-color: var(--accent); }
+  .pill.completed, .pill.executed { color: var(--ok); border-color: var(--ok); }
+  .pill.failed { color: var(--bad); border-color: var(--bad); }
+  .muted { color: var(--muted); }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  pre {
+    background: #0c0e12; border: 1px solid var(--border); border-radius: 6px;
+    padding: 12px; overflow: auto; max-height: 360px; font-size: 12px;
+  }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: var(--accent); }
+  .toast {
+    position: fixed; bottom: 20px; right: 20px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 12px 16px; display: none; max-width: 420px;
+  }
+  .toast.bad { border-color: var(--bad); }
+</style>
+</head>
+<body>
+
+<h1><span>Tenet</span> Access Review</h1>
+<div class="sub">Offboarding orchestrator — discover, plan, approve, revoke.</div>
+
+<div class="grid">
+  <div>
+    <div class="card">
+      <h2>Connectors</h2>
+      <table id="health"><tbody></tbody></table>
+    </div>
+
+    <div class="card">
+      <h2>Access lookup</h2>
+      <div class="row">
+        <input id="lookupEmail" type="email" placeholder="jane@acme.com">
+        <button onclick="lookup()">Lookup</button>
+      </div>
+      <div id="lookupResult"></div>
+    </div>
+
+    <div class="card">
+      <h2>Start offboard</h2>
+      <div class="row">
+        <input id="obEmail" type="email" placeholder="employee email">
+        <select id="obReason">
+          <option value="departure">departure</option>
+          <option value="role_change">role change</option>
+        </select>
+      </div>
+      <div class="row">
+        <input id="obRequestedBy" placeholder="requested by (e.g. hr@acme.com)">
+        <button onclick="startOffboard()">Create plan</button>
+      </div>
+      <div class="muted">Creates a revocation plan and opens a ticket. Nothing is revoked until approved and executed.</div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>Offboard requests</h2>
+      <table id="offboards">
+        <thead><tr><th>Email</th><th>Reason</th><th>Status</th><th>Actions</th><th>Ticket</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="card" id="detailCard" style="display:none">
+      <h2 id="detailTitle">Detail</h2>
+      <div id="detailBody"></div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+function toast(msg, bad = false) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.className = "toast" + (bad ? " bad" : "");
+  el.style.display = "block";
+  clearTimeout(el._t);
+  el._t = setTimeout(() => (el.style.display = "none"), 4000);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...opts,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function pill(text) {
+  return `<span class="pill ${text}">${text}</span>`;
+}
+
+async function loadHealth() {
+  const { connectors } = await api("/connectors/health");
+  $("health").querySelector("tbody").innerHTML = connectors
+    .map((c) => `<tr><td>${c.connectorId}</td><td>${pill(c.mode)}</td><td>${c.ok ? "✓" : "✗"}</td></tr>`)
+    .join("");
+}
+
+async function lookup() {
+  const email = $("lookupEmail").value.trim();
+  if (!email) return;
+  $("lookupResult").innerHTML = '<span class="muted">scanning…</span>';
+  try {
+    const data = await api(`/users/${encodeURIComponent(email)}/access`);
+    const rows = data.connectors.flatMap((c) =>
+      c.error
+        ? [`<tr><td>${c.connectorId}</td><td colspan="3" class="muted">error: ${c.error}</td></tr>`]
+        : !c.found
+        ? [`<tr><td>${c.connectorId}</td><td colspan="3" class="muted">no account</td></tr>`]
+        : c.grants.map((g) => `<tr><td>${g.connectorId}</td><td>${g.kind}</td><td class="mono">${g.resource}</td><td>${g.role}</td></tr>`)
+    );
+    $("lookupResult").innerHTML = `
+      <div class="muted" style="margin-bottom:8px">${data.totalGrants} grants found</div>
+      <table><thead><tr><th>Connector</th><th>Kind</th><th>Resource</th><th>Role</th></tr></thead>
+      <tbody>${rows.join("")}</tbody></table>`;
+  } catch (err) {
+    $("lookupResult").innerHTML = "";
+    toast(err.message, true);
+  }
+}
+
+async function startOffboard() {
+  const email = $("obEmail").value.trim();
+  const requestedBy = $("obRequestedBy").value.trim();
+  if (!email || !requestedBy) return toast("email and requested by are required", true);
+  try {
+    const data = await api("/users/offboard", {
+      method: "POST",
+      body: JSON.stringify({ email, reason: $("obReason").value, requestedBy }),
+    });
+    toast(`Plan created: ${data.actions.length} actions, ticket ${data.ticket.key}`);
+    loadOffboards();
+    showDetail(data.offboardId);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function loadOffboards() {
+  const { offboards } = await api("/offboards");
+  $("offboards").querySelector("tbody").innerHTML = offboards
+    .map(
+      (o) => `<tr>
+        <td>${o.email}</td>
+        <td class="muted">${o.reason}</td>
+        <td>${pill(o.status)}</td>
+        <td>${o.action_count}</td>
+        <td><a class="mono" style="color:var(--accent)" href="${o.ticket_url || "#"}" target="_blank">${o.ticket || "—"}</a></td>
+        <td><button class="ghost" onclick="showDetail('${o.id}')">open</button></td>
+      </tr>`
+    )
+    .join("");
+}
+
+async function showDetail(id) {
+  const o = await api(`/offboard/${id}`);
+  $("detailCard").style.display = "block";
+  $("detailTitle").textContent = `${o.email} — ${o.status}`;
+
+  const canApprove = o.status === "planned";
+  const canExecute = o.status === "approved" || o.status === "failed";
+
+  $("detailBody").innerHTML = `
+    <div class="row">
+      <input id="approver" placeholder="approver email" ${canApprove ? "" : "disabled"}>
+      <button onclick="approve('${id}')" ${canApprove ? "" : "disabled"}>Approve</button>
+      <button class="danger" onclick="execute('${id}')" ${canExecute ? "" : "disabled"}>Execute</button>
+    </div>
+    <div class="muted" style="margin-bottom:8px">
+      requested by ${o.requested_by}${o.approved_by ? `, approved by ${o.approved_by}` : ""}
+    </div>
+    <table><thead><tr><th>Connector</th><th>Action</th><th>Status</th></tr></thead><tbody>
+      ${o.actions.map((a) => `<tr><td>${a.connector_id}</td><td>${a.description}</td><td>${pill(a.status)}</td></tr>`).join("")}
+    </tbody></table>
+    <details>
+      <summary>Evidence trail</summary>
+      <pre id="evidence">loading…</pre>
+    </details>`;
+
+  $("detailBody").querySelector("details").addEventListener("toggle", async (e) => {
+    if (!e.target.open) return;
+    const ev = await api(`/access-review/${o.review_id}/evidence`);
+    $("evidence").textContent = JSON.stringify(ev.events, null, 2);
+  }, { once: true });
+}
+
+async function approve(id) {
+  const approvedBy = $("approver").value.trim();
+  if (!approvedBy) return toast("approver email is required", true);
+  try {
+    await api(`/offboard/${id}/approve`, { method: "POST", body: JSON.stringify({ approvedBy }) });
+    toast("Plan approved");
+    loadOffboards();
+    showDetail(id);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function execute(id) {
+  if (!confirm("Execute all approved revocation actions?")) return;
+  try {
+    const data = await api(`/offboard/${id}/execute`, {
+      method: "POST",
+      body: JSON.stringify({ actor: "admin-ui" }),
+    });
+    toast(`Done: ${data.status}`);
+    loadOffboards();
+    showDetail(id);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+loadHealth();
+loadOffboards();
+setInterval(loadOffboards, 10000);
+</script>
+</body>
+</html>
