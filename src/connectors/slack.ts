@@ -1,11 +1,12 @@
 import { config } from "../config.js";
 import type { AccessGrant, ConnectorUser, RevocationAction } from "../domain/types.js";
 import { BaseConnector } from "./base.js";
+import { UnsupportedActionError } from "./types.js";
 
 export class SlackConnector extends BaseConnector {
   id = "slack";
 
-  protected hasCredentials() {
+  get configured() {
     return Boolean(config.SLACK_TOKEN);
   }
 
@@ -25,7 +26,7 @@ export class SlackConnector extends BaseConnector {
     return data;
   }
 
-  protected async findUserReal(email: string): Promise<ConnectorUser | null> {
+  async findUser(email: string): Promise<ConnectorUser | null> {
     const data = await this.api("users.lookupByEmail", { email });
     if (!data.ok) return null;
     const user = data.user as { id: string; real_name?: string; deleted: boolean };
@@ -38,14 +39,9 @@ export class SlackConnector extends BaseConnector {
     };
   }
 
-  protected async listAccessReal(user: ConnectorUser): Promise<AccessGrant[]> {
+  async listAccess(user: ConnectorUser): Promise<AccessGrant[]> {
     const grants: AccessGrant[] = [
-      {
-        connectorId: this.id,
-        kind: "workspace-member",
-        resource: "workspace",
-        role: "member",
-      },
+      { connectorId: this.id, kind: "workspace-member", resource: "workspace", role: "member" },
     ];
     const channels = await this.api("users.conversations", {
       user: user.externalId,
@@ -64,10 +60,16 @@ export class SlackConnector extends BaseConnector {
     return grants;
   }
 
-  protected async revokeReal(action: RevocationAction): Promise<string> {
-    if (action.type === "remove-workspace-member") {
-      throw new Error("workspace deactivation requires an admin (SCIM) token");
+  protected async revoke(action: RevocationAction): Promise<string> {
+    if (action.type === "remove-private-channel") {
+      await this.api("conversations.kick", {
+        channel: action.meta.channelId as string,
+        user: action.subject,
+      });
+      return `removed ${action.subject} from ${action.target}`;
     }
-    throw new Error(`unsupported action type: ${action.type}`);
+    throw new UnsupportedActionError(
+      "workspace deactivation requires a SCIM admin token — handle via the ticket"
+    );
   }
 }

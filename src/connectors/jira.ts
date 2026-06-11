@@ -1,11 +1,12 @@
 import { config } from "../config.js";
 import type { AccessGrant, ConnectorUser, RevocationAction } from "../domain/types.js";
 import { BaseConnector } from "./base.js";
+import { UnsupportedActionError } from "./types.js";
 
 export class JiraConnector extends BaseConnector {
   id = "jira";
 
-  protected hasCredentials() {
+  get configured() {
     return Boolean(config.JIRA_TOKEN && config.JIRA_BASE_URL && config.JIRA_EMAIL);
   }
 
@@ -29,7 +30,7 @@ export class JiraConnector extends BaseConnector {
     return res;
   }
 
-  protected async findUserReal(email: string): Promise<ConnectorUser | null> {
+  async findUser(email: string): Promise<ConnectorUser | null> {
     const res = await this.api(`/user/search?query=${encodeURIComponent(email)}`);
     const users = (await res.json()) as {
       accountId: string;
@@ -47,7 +48,7 @@ export class JiraConnector extends BaseConnector {
     };
   }
 
-  protected async listAccessReal(user: ConnectorUser): Promise<AccessGrant[]> {
+  async listAccess(user: ConnectorUser): Promise<AccessGrant[]> {
     return [
       {
         connectorId: this.id,
@@ -58,15 +59,13 @@ export class JiraConnector extends BaseConnector {
     ];
   }
 
-  protected async revokeReal(action: RevocationAction): Promise<string> {
-    throw new Error(`unsupported action type: ${action.type}`);
+  protected async revoke(action: RevocationAction): Promise<string> {
+    throw new UnsupportedActionError(
+      "site access removal needs Atlassian org admin — handle via the ticket"
+    );
   }
 
   async createTicket(summary: string, description: string): Promise<{ key: string; url: string }> {
-    if (this.mode === "mock") {
-      const key = `IT-${Math.floor(100 + Math.random() * 900)}`;
-      return { key, url: `https://acme.atlassian.net/browse/${key}` };
-    }
     const res = await this.api("/issue", {
       method: "POST",
       body: JSON.stringify({

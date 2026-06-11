@@ -6,7 +6,9 @@ export async function openOffboardTicket(
   email: string,
   reason: string,
   actionCount: number
-) {
+): Promise<{ key: string; url: string } | null> {
+  if (!jiraConnector.configured) return null;
+
   const ticket = await jiraConnector.createTicket(
     `Offboard ${email}`,
     `Access revocation requested (${reason}). ${actionCount} actions pending approval.`

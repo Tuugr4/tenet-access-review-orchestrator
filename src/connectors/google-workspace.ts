@@ -1,11 +1,12 @@
 import { config } from "../config.js";
 import type { AccessGrant, ConnectorUser, RevocationAction } from "../domain/types.js";
 import { BaseConnector } from "./base.js";
+import { UnsupportedActionError } from "./types.js";
 
 export class GoogleWorkspaceConnector extends BaseConnector {
   id = "google-workspace";
 
-  protected hasCredentials() {
+  get configured() {
     return Boolean(config.GOOGLE_WORKSPACE_TOKEN);
   }
 
@@ -24,7 +25,7 @@ export class GoogleWorkspaceConnector extends BaseConnector {
     return res;
   }
 
-  protected async findUserReal(email: string): Promise<ConnectorUser | null> {
+  async findUser(email: string): Promise<ConnectorUser | null> {
     const res = await this.api(`/users/${encodeURIComponent(email)}`);
     if (res.status === 404) return null;
     const user = (await res.json()) as {
@@ -41,7 +42,7 @@ export class GoogleWorkspaceConnector extends BaseConnector {
     };
   }
 
-  protected async listAccessReal(user: ConnectorUser): Promise<AccessGrant[]> {
+  async listAccess(user: ConnectorUser): Promise<AccessGrant[]> {
     const res = await this.api(`/groups?userKey=${encodeURIComponent(user.email)}`);
     if (res.status === 404) return [];
     const data = (await res.json()) as { groups?: { email: string }[] };
@@ -53,10 +54,15 @@ export class GoogleWorkspaceConnector extends BaseConnector {
     }));
   }
 
-  protected async revokeReal(action: RevocationAction): Promise<string> {
+  protected async revoke(action: RevocationAction): Promise<string> {
     if (action.type === "remove-group-member") {
-      throw new Error("not implemented: needs member email in action payload");
+      const email = action.meta.email as string;
+      await this.api(
+        `/groups/${encodeURIComponent(action.target)}/members/${encodeURIComponent(email)}`,
+        { method: "DELETE" }
+      );
+      return `removed ${email} from group ${action.target}`;
     }
-    throw new Error(`unsupported action type: ${action.type}`);
+    throw new UnsupportedActionError(`no automated revocation for ${action.type}`);
   }
 }

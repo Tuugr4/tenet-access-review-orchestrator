@@ -23,16 +23,26 @@ export async function createOffboard(email: string, reason: OffboardReason, requ
 
   const actions: RevocationAction[] = [];
   for (const result of access) {
-    if (result.grants.length === 0) continue;
+    if (!result.user || result.grants.length === 0) continue;
     const connector = getConnector(result.connectorId);
-    actions.push(...connector.planRevocation(result.grants));
+    actions.push(...connector.planRevocation(result.user, result.grants));
   }
 
   for (const action of actions) {
     await pool.query(
-      `insert into revocation_actions (id, offboard_request_id, connector_id, type, target, description, status)
-       values ($1, $2, $3, $4, $5, $6, 'planned')`,
-      [action.id, offboardId, action.connectorId, action.type, action.target, action.description]
+      `insert into revocation_actions
+         (id, offboard_request_id, connector_id, type, target, description, status, subject, meta)
+       values ($1, $2, $3, $4, $5, $6, 'planned', $7, $8)`,
+      [
+        action.id,
+        offboardId,
+        action.connectorId,
+        action.type,
+        action.target,
+        action.description,
+        action.subject,
+        JSON.stringify(action.meta),
+      ]
     );
   }
 
@@ -48,7 +58,7 @@ export async function createOffboard(email: string, reason: OffboardReason, requ
       offboardId,
       reason,
       actionCount: actions.length,
-      ticket: ticket.key,
+      ticket: ticket?.key ?? null,
     },
   });
 
@@ -119,9 +129,11 @@ export async function executeOffboard(offboardId: string, actor: string) {
       target: action.target,
       description: action.description,
       status: action.status,
+      subject: action.subject,
+      meta: action.meta ?? {},
     });
 
-    const status = result.ok ? "executed" : "failed";
+    const status = result.skipped ? "skipped" : result.ok ? "executed" : "failed";
     if (!result.ok) failures++;
 
     await pool.query(
@@ -131,7 +143,7 @@ export async function executeOffboard(offboardId: string, actor: string) {
     await recordEvidence({
       reviewId: offboard.review_id,
       actor,
-      eventType: result.ok ? "action.executed" : "action.failed",
+      eventType: result.skipped ? "action.skipped" : result.ok ? "action.executed" : "action.failed",
       payload: { actionId: action.id, connectorId: action.connector_id, target: action.target, detail: result.detail },
     });
 

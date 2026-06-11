@@ -10,6 +10,7 @@ import { userRoutes } from "./routes/users.js";
 import { accessReviewRoutes } from "./routes/access-review.js";
 import { approvalRoutes } from "./routes/approvals.js";
 import { offboardRoutes } from "./routes/offboards.js";
+import { statsRoutes } from "./routes/stats.js";
 import { OffboardError } from "./services/offboard.js";
 
 const app = Fastify({ logger: true });
@@ -41,6 +42,7 @@ app.register(userRoutes);
 app.register(accessReviewRoutes);
 app.register(approvalRoutes);
 app.register(offboardRoutes);
+app.register(statsRoutes);
 
 async function main() {
   await migrate();

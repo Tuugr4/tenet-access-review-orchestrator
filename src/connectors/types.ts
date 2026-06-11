@@ -7,9 +7,12 @@ import type {
 
 export interface Connector {
   id: string;
+  readonly configured: boolean;
   findUser(email: string): Promise<ConnectorUser | null>;
   listAccess(user: ConnectorUser): Promise<AccessGrant[]>;
-  planRevocation(grants: AccessGrant[]): RevocationAction[];
+  planRevocation(user: ConnectorUser, grants: AccessGrant[]): RevocationAction[];
   executeRevocation(action: RevocationAction): Promise<RevocationResult>;
-  healthCheck(): Promise<{ ok: boolean; mode: "real" | "mock" }>;
+  healthCheck(): Promise<{ ok: boolean; configured: boolean }>;
 }
+
+export class UnsupportedActionError extends Error {}

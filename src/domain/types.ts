@@ -37,11 +37,14 @@ export interface RevocationAction {
   target: string;
   description: string;
   status: ActionStatus;
+  subject: string;
+  meta: Record<string, unknown>;
 }
 
 export interface RevocationResult {
   actionId: string;
   ok: boolean;
+  skipped?: boolean;
   detail: string;
 }
 

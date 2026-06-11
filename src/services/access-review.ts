@@ -1,24 +1,29 @@
 import { pool } from "../db/pool.js";
 import { connectors } from "../connectors/registry.js";
-import type { AccessGrant } from "../domain/types.js";
+import type { AccessGrant, ConnectorUser } from "../domain/types.js";
 import { recordEvidence } from "./evidence.js";
 
 export interface ConnectorAccessResult {
   connectorId: string;
+  configured: boolean;
   found: boolean;
+  user?: ConnectorUser;
   grants: AccessGrant[];
   error?: string;
 }
 
 export async function collectAccess(email: string): Promise<ConnectorAccessResult[]> {
   const results = await Promise.allSettled(
-    connectors.map(async (connector) => {
+    connectors.map(async (connector): Promise<ConnectorAccessResult> => {
+      if (!connector.configured) {
+        return { connectorId: connector.id, configured: false, found: false, grants: [] };
+      }
       const user = await connector.findUser(email);
       if (!user) {
-        return { connectorId: connector.id, found: false, grants: [] };
+        return { connectorId: connector.id, configured: true, found: false, grants: [] };
       }
       const grants = await connector.listAccess(user);
-      return { connectorId: connector.id, found: true, grants };
+      return { connectorId: connector.id, configured: true, found: true, user, grants };
     })
   );
 
@@ -26,6 +31,7 @@ export async function collectAccess(email: string): Promise<ConnectorAccessResul
     if (result.status === "fulfilled") return result.value;
     return {
       connectorId: connectors[i].id,
+      configured: true,
       found: false,
       grants: [],
       error: result.reason instanceof Error ? result.reason.message : String(result.reason),
@@ -68,10 +74,15 @@ export async function startReview(email: string, actor: string) {
         [reviewId, grant.connectorId, grant.kind, grant.resource, grant.role, JSON.stringify(grant.raw ?? {})]
       );
     }
+    const eventType = !result.configured
+      ? "connector.skipped"
+      : result.error
+      ? "connector.error"
+      : "connector.scanned";
     await recordEvidence({
       reviewId,
       actor: "system",
-      eventType: result.error ? "connector.error" : "connector.scanned",
+      eventType,
       payload: {
         connectorId: result.connectorId,
         found: result.found,

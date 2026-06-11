@@ -1,12 +1,35 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { pool } from "../db/pool.js";
 import { migrate } from "../db/migrate.js";
+import { connectors } from "../connectors/registry.js";
+import { BaseConnector } from "../connectors/base.js";
+import type { ConnectorUser, RevocationAction } from "../domain/types.js";
 import { createOffboard, approveOffboard, executeOffboard, OffboardError } from "./offboard.js";
 import { getEvidence } from "./evidence.js";
+
+class FakeDirectory extends BaseConnector {
+  id = "fake-directory";
+  get configured() {
+    return true;
+  }
+  async findUser(email: string): Promise<ConnectorUser> {
+    return { connectorId: this.id, externalId: `ext-${email}`, email, active: true };
+  }
+  async listAccess(user: ConnectorUser) {
+    return [
+      { connectorId: this.id, kind: "group-member", resource: "engineering", role: "member" },
+      { connectorId: this.id, kind: "license", resource: "pro-seat", role: "assigned" },
+    ];
+  }
+  protected async revoke(action: RevocationAction): Promise<string> {
+    return `revoked ${action.target}`;
+  }
+}
 
 let dbUp = false;
 
 beforeAll(async () => {
+  connectors.splice(0, connectors.length, new FakeDirectory());
   try {
     await pool.query("select 1");
     dbUp = true;
@@ -27,14 +50,15 @@ describe("offboard flow", () => {
     if (!dbUp) return ctx.skip();
     const result = await createOffboard(email, "departure", "hr@acme.com");
     expect(result.status).toBe("planned");
-    expect(result.actions.length).toBeGreaterThan(0);
-    expect(result.ticket.key).toMatch(/^IT-/);
+    expect(result.actions).toHaveLength(2);
+    expect(result.ticket).toBeNull();
 
     const { rows } = await pool.query(
-      `select status from revocation_actions where offboard_request_id = $1`,
+      `select status, subject from revocation_actions where offboard_request_id = $1`,
       [result.offboardId]
     );
     expect(rows.every((r) => r.status === "planned")).toBe(true);
+    expect(rows.every((r) => r.subject === `ext-${email}`)).toBe(true);
   });
 
   it("rejects execute before approval", async (ctx) => {
@@ -66,7 +90,7 @@ describe("offboard flow", () => {
     expect(events).toContain("offboard.finished");
   });
 
-  it("re-execute skips already executed actions", async (ctx) => {
+  it("re-execute is rejected once completed", async (ctx) => {
     if (!dbUp) return ctx.skip();
     const { offboardId } = await createOffboard(`d-${email}`, "departure", "hr@acme.com");
     await approveOffboard(offboardId, "manager@acme.com");
