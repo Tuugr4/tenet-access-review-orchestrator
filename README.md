@@ -95,3 +95,7 @@ npm test
 ```
 
 Connector tests don't need a database. The offboard flow tests run against Postgres when it's up and skip otherwise.
+
+## License
+
+MIT
